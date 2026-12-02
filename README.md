@@ -1,6 +1,6 @@
 # The Tree I Grew Here
 
-A full-screen canopy. Six leaves hold photographs. Choosing a leaf moves the view to that leaf and opens the picture. The soundtrack starts with that gesture and fades with it.
+A full-screen canopy. Six leaves hold photographs. Moving the pointer, or pressing the arrow keys, stirs the branches as if a breeze is passing through. Choosing a leaf moves the view to that leaf, opens the picture, and fades in that leaf’s guitar track.
 
 The canopy drawing and the clickable leaves are separate files. Replacing the exports does not require changing the animation.
 
@@ -27,7 +27,7 @@ Keep these names, or change the paths in `js/config.js`.
 | `assets/canopy/canopy.png` | The whole canopy, without the six clickable leaves |
 | `assets/leaves/leaf-01.png` … `leaf-06.png` | One transparent leaf each |
 | `assets/photos/memory-01.png` … `memory-06.png` | The photograph each leaf opens |
-| `assets/audio/soundtrack.wav` | One instrumental track |
+| `assets/audio/guitar-01.wav` … `guitar-06.wav` | The guitar track for each leaf |
 
 Export PNGs at 1×. Leaf files need a transparent background. Opaque pixels are the leaf shape, and the photograph is clipped to that shape. Transparent gaps, such as a cut-out vein, stay open. `leafTint` in `js/config.js` controls how much of the leaf export’s own color tints the photo. `0` shows the clipped photograph only.
 
@@ -37,7 +37,7 @@ Captions are the empty `caption` strings in `js/config.js`. A caption appears un
 
 The sky around the canopy is drawn by the page. Its colors are the `SKY` values at the top of `js/sketch.js`. A canopy export with a transparent background lets that sky show through. An opaque export fills the artboard rectangle instead.
 
-The soundtrack can be WAV or MP3. Point `audio` in `js/config.js` at the file. If the file is missing or playback fails, the leaves and photographs still open. Mute keeps its setting while moving between memories.
+Each leaf has its own `audio` path in `js/config.js`. The tracks can be WAV or MP3. Opening a leaf fades in that leaf’s guitar piece, and going back to the tree fades it out. A click during a transition does not start a second piece. If a file is missing or playback fails, the photograph still opens. Mute keeps its setting while moving between memories.
 
 ## Edit leaf positions
 
@@ -69,7 +69,7 @@ In `js/config.js`:
 - `timing.transitionMs` is the camera move from the canopy to a leaf. It starts at `1600`.
 - `timing.reducedMotionMs` is the shorter fade used when the visitor has Reduce Motion turned on. The camera does not travel in that case.
 
-The soundtrack fades in with the photograph and fades out on the way back. One track plays at a time. A click during a transition does not start a second move or a second copy of the audio.
+Each leaf fades its own guitar track in with the photograph and fades it out on the way back. Only one track plays at a time.
 
 ## Publish on GitHub Pages
 

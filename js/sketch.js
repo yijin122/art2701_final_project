@@ -24,6 +24,14 @@ let animStart = 0;
 let animDuration = 1;
 let activeMemory = null;
 let hoverId = null;
+let pointerX = 0.5;
+let pointerY = 0.5;
+let pointerKnown = false;
+let gazeX = 0;
+let gazeY = 0;
+let gust = 0;
+let lastGazeTick = 0;
+const heldArrows = new Set();
 let lastInputWasKeyboard = false;
 let frameViews = new Map();
 let lastPhotoRect = null;
@@ -45,12 +53,13 @@ let statusEl;
 let stageEl;
 
 let soundtrack = null;
-let audioCtx = null;
-let gainNode = null;
-let audioWired = false;
 let audioFailed = false;
 let muted = false;
 let playToken = 0;
+let audioShown = 0;
+let audioGoal = 0;
+let lastAudioTick = 0;
+let audioPumping = false;
 
 function setup() {
   stageEl = document.getElementById("stage");
@@ -99,6 +108,7 @@ function windowResized() {
 
 function draw() {
   frameViews.clear();
+  updateGaze(performance.now());
   tickAnimation(performance.now());
   cam = cameraAt(activeMemory, progress);
 
@@ -148,9 +158,10 @@ function prefersReducedMotion() {
 function canopyCamera() {
   const board = CONFIG.artboard;
   const inset = Math.min(width, height) < 720 ? 0.98 : 0.94;
+  const look = prefersReducedMotion() ? 0 : 1 - progress;
   return {
-    x: board.width / 2,
-    y: board.height / 2,
+    x: board.width / 2 + gazeX * board.width * 0.03 * look,
+    y: board.height / 2 + gazeY * board.height * 0.028 * look,
     zoom: Math.min(width / board.width, height / board.height) * inset,
   };
 }
@@ -193,10 +204,20 @@ function leafView(memory) {
     ? 1 - progress
     : 1 - progress * 0.4;
   const amp = reduced ? 0 : 7 * Math.max(0, settle);
+  const breeze = reduced ? 0 : Math.max(0, settle);
+  const along = ((memory.x / CONFIG.artboard.width) - 0.5) * gazeX
+    + ((memory.y / CONFIG.artboard.height) - 0.5) * gazeY;
+  const travel = 0.82 + 0.18 * Math.sin(time * 0.0014 - along * 3 + phase);
+  const flutter = Math.sin(time * 0.0022 + phase);
   const dx = Math.sin(time * 0.00055 + phase) * amp
-    + Math.sin(time * 0.00031 + phase * 1.7) * amp * 0.35;
-  const dy = Math.cos(time * 0.00042 + phase) * amp * 0.65;
-  const rot = reduced ? 0 : Math.sin(time * 0.00048 + phase) * 0.028 * Math.max(0, settle);
+    + Math.sin(time * 0.00031 + phase * 1.7) * amp * 0.35
+    + (gazeX * 46 + gust * gazeX * 18) * breeze * travel
+    + flutter * gust * 10 * breeze;
+  const dy = Math.cos(time * 0.00042 + phase) * amp * 0.65
+    + gazeY * 36 * breeze * travel;
+  const rot = reduced ? 0 : Math.sin(time * 0.00048 + phase) * 0.028 * breeze
+    + gazeX * 0.09 * breeze
+    + flutter * gust * 0.05 * breeze;
   const hovered = hoverId === memory.id && progress < 0.04 && !reduced;
   const scale = hovered ? 1.045 : 1;
   const center = worldToScreen(memory.x + memory.w / 2, memory.y + memory.h / 2);
@@ -219,8 +240,8 @@ function phaseFor(memory) {
 function drawSky() {
   const ctx = drawingContext;
   const gradient = ctx.createRadialGradient(
-    width * 0.5,
-    height * 0.4,
+    width * (0.5 + gazeX * 0.06),
+    height * (0.4 + gazeY * 0.05),
     Math.min(width, height) * 0.04,
     width * 0.5,
     height * 0.42,
@@ -443,6 +464,15 @@ function imageSource(img) {
 }
 
 function loadBitmap(src) {
+  return fetch(src).then((response) => {
+    if (!response.ok) throw new Error(src);
+    return response.blob();
+  }).then((blob) => createImageBitmap(blob, { imageOrientation: "from-image" }))
+    .then((bitmap) => downscaleBitmap(bitmap))
+    .catch(() => loadImageElement(src));
+}
+
+function loadImageElement(src) {
   return new Promise((resolve) => {
     const image = new Image();
     image.onload = () => resolve(image);
@@ -451,6 +481,23 @@ function loadBitmap(src) {
       resolve(null);
     };
     image.src = src;
+  });
+}
+
+function downscaleBitmap(bitmap) {
+  const maxEdge = 2000;
+  const longest = Math.max(bitmap.width, bitmap.height);
+  if (longest <= maxEdge) return bitmap;
+  const scale = maxEdge / longest;
+  const width = Math.max(2, Math.round(bitmap.width * scale));
+  const height = Math.max(2, Math.round(bitmap.height * scale));
+  return createImageBitmap(bitmap, {
+    resizeWidth: width,
+    resizeHeight: height,
+    resizeQuality: "high",
+  }).then((smaller) => {
+    bitmap.close();
+    return smaller;
   });
 }
 
@@ -516,7 +563,7 @@ function openMemory(memory) {
   backButton.hidden = false;
   loop();
   try {
-    beginSoundtrack();
+    beginSoundtrack(true);
   } catch (error) {
     failAudio();
   }
@@ -533,6 +580,7 @@ function returnToTree() {
     pauseSoundtrack();
     return;
   }
+  pauseSoundtrack();
   startAnimation(0);
   loop();
 }
@@ -635,12 +683,10 @@ function updateHotspots() {
 }
 
 function toggleMute() {
-  if (audioFailed) return;
   muted = !muted;
   muteButton.setAttribute("aria-pressed", String(muted));
   muteButton.setAttribute("aria-label", muted ? "Unmute soundtrack" : "Mute soundtrack");
-  if (!muted && progress > 0.01) beginSoundtrack();
-  else applyGain();
+  if (!muted && progress > 0.01) beginSoundtrack(false);
 }
 
 function bindControls() {
@@ -660,7 +706,83 @@ function bindControls() {
       event.preventDefault();
       returnToTree();
     }
+    if (arrowAxis(event.key)) {
+      event.preventDefault();
+      if (!heldArrows.has(event.key)) gust = Math.min(1, gust + 0.5);
+      heldArrows.add(event.key);
+      requestFrame();
+    }
   });
+
+  window.addEventListener("keyup", (event) => {
+    heldArrows.delete(event.key);
+  });
+
+  window.addEventListener("pointermove", (event) => {
+    const nx = event.clientX / Math.max(1, window.innerWidth);
+    const ny = event.clientY / Math.max(1, window.innerHeight);
+    gust = Math.min(1, gust + Math.hypot(nx - pointerX, ny - pointerY) * 7);
+    pointerX = nx;
+    pointerY = ny;
+    pointerKnown = true;
+    requestFrame();
+  });
+
+  window.addEventListener("pointerout", (event) => {
+    if (!event.relatedTarget) pointerKnown = false;
+  });
+
+  window.addEventListener("blur", () => {
+    heldArrows.clear();
+    pointerKnown = false;
+  });
+}
+
+function arrowAxis(key) {
+  if (key === "ArrowLeft") return { x: -1, y: 0 };
+  if (key === "ArrowRight") return { x: 1, y: 0 };
+  if (key === "ArrowUp") return { x: 0, y: -1 };
+  if (key === "ArrowDown") return { x: 0, y: 1 };
+  return null;
+}
+
+function heldArrowVector() {
+  let x = 0;
+  let y = 0;
+  heldArrows.forEach((key) => {
+    const axis = arrowAxis(key);
+    if (!axis) return;
+    x += axis.x;
+    y += axis.y;
+  });
+  return { x: clamp(x, -1, 1), y: clamp(y, -1, 1) };
+}
+
+function updateGaze(now) {
+  if (!lastGazeTick) lastGazeTick = now;
+  const dt = Math.min(0.05, (now - lastGazeTick) / 1000);
+  lastGazeTick = now;
+  const keys = heldArrowVector();
+  let targetX = keys.x * 0.9;
+  let targetY = keys.y * 0.9;
+  if (!prefersReducedMotion() && pointerKnown) {
+    targetX += (pointerX - 0.5) * 1.2;
+    targetY += (pointerY - 0.5) * 1.2;
+  }
+  if (prefersReducedMotion()) {
+    targetX = 0;
+    targetY = 0;
+  }
+  targetX = clamp(targetX, -1, 1);
+  targetY = clamp(targetY, -1, 1);
+  const ease = 1 - Math.exp(-dt * 4.2);
+  gazeX += (targetX - gazeX) * ease;
+  gazeY += (targetY - gazeY) * ease;
+  gust = Math.max(0, gust - dt * 0.7);
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
 }
 
 function syncChrome() {
@@ -688,64 +810,88 @@ function settleLoop() {
 }
 
 function primeAudio() {
-  soundtrack = new Audio(CONFIG.audio);
+  soundtrack = document.createElement("audio");
   soundtrack.loop = true;
   soundtrack.preload = "auto";
-  soundtrack.playsInline = true;
+  soundtrack.volume = 0;
   soundtrack.setAttribute("playsinline", "");
   soundtrack.addEventListener("error", () => {
-    failAudio();
+    audioFailed = true;
   });
-}
-
-function ensureGraph() {
-  if (audioWired || audioFailed || !soundtrack) return;
-  try {
-    const Context = window.AudioContext || window.webkitAudioContext;
-    audioCtx = new Context();
-    const source = audioCtx.createMediaElementSource(soundtrack);
-    gainNode = audioCtx.createGain();
-    gainNode.gain.value = 0;
-    source.connect(gainNode);
-    gainNode.connect(audioCtx.destination);
-    audioWired = true;
-  } catch (error) {
-    failAudio();
-  }
+  document.body.appendChild(soundtrack);
 }
 
 function failAudio() {
-  if (audioFailed) return;
   audioFailed = true;
-  muteButton.setAttribute("aria-disabled", "true");
-  muteButton.setAttribute("aria-label", "Soundtrack unavailable");
 }
 
-function applyGain() {
-  const level = muted || audioFailed ? 0 : photoReveal(progress);
-  if (gainNode) gainNode.gain.value = level;
-  else if (soundtrack && !audioFailed) {
+function audioCurve(amount) {
+  return smoothstep(0.02, 0.55, amount);
+}
+
+function ensureAudioPump() {
+  if (audioPumping) return;
+  audioPumping = true;
+  lastAudioTick = 0;
+  requestAnimationFrame(tickAudio);
+}
+
+function updateAudio(now) {
+  if (!soundtrack) return;
+  if (!lastAudioTick) lastAudioTick = now;
+  const dt = Math.min(0.05, (now - lastAudioTick) / 1000);
+  lastAudioTick = now;
+  const duration = Math.max(0.09, fullDuration() / 1000);
+  const rate = dt / duration;
+  if (audioShown < audioGoal) audioShown = Math.min(audioGoal, audioShown + rate);
+  else if (audioShown > audioGoal) audioShown = Math.max(audioGoal, audioShown - rate);
+
+  const level = muted ? 0 : audioCurve(audioShown);
+  try {
+    soundtrack.volume = level;
+  } catch (error) {
+    // A few mobile browsers ignore element volume. Playback still starts.
+  }
+  soundtrack.muted = muted;
+  if (audioGoal === 0 && audioShown <= 0.001 && !soundtrack.paused) soundtrack.pause();
+}
+
+function tickAudio(now) {
+  updateAudio(now);
+  if (audioShown > 0.001 || audioGoal > 0) requestAnimationFrame(tickAudio);
+  else audioPumping = false;
+}
+
+function beginSoundtrack(restart) {
+  const src = activeMemory && activeMemory.audio;
+  if (!soundtrack || !src) return;
+  const next = new URL(src, document.baseURI).href;
+  if (soundtrack.src !== next) {
+    soundtrack.pause();
+    soundtrack.src = src;
+    restart = true;
+  }
+  audioFailed = false;
+  if (restart && soundtrack.readyState > 0) {
     try {
-      soundtrack.volume = level;
+      soundtrack.currentTime = 0;
     } catch (error) {
-      // Some mobile browsers ignore element volume. The gain node is the real fade.
+      // Seeking before the file has metadata would cancel the load.
     }
   }
-  if (soundtrack) soundtrack.muted = muted;
-}
-
-function beginSoundtrack() {
-  if (audioFailed) return;
-  ensureGraph();
-  if (audioFailed || !soundtrack) return;
-  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
-  applyGain();
+  if (restart) {
+    audioShown = 0;
+    lastAudioTick = 0;
+  }
+  audioGoal = 1;
+  ensureAudioPump();
   if (!soundtrack.paused) return;
   const token = ++playToken;
   const pending = soundtrack.play();
   if (pending && pending.then) {
     pending.then(() => {
-      if (token !== playToken) soundtrack.pause();
+      audioFailed = false;
+      if (token !== playToken && audioGoal === 0) soundtrack.pause();
     }).catch(() => {
       failAudio();
     });
@@ -753,15 +899,19 @@ function beginSoundtrack() {
 }
 
 function pauseSoundtrack() {
+  if (audioGoal === 0 && audioShown <= 0.001) {
+    if (soundtrack && !soundtrack.paused) soundtrack.pause();
+    return;
+  }
   playToken += 1;
-  if (soundtrack && !soundtrack.paused) soundtrack.pause();
-  applyGain();
+  audioGoal = 0;
+  ensureAudioPump();
 }
 
 function syncAudio() {
-  if (!soundtrack || audioFailed) return;
-  applyGain();
-  if (progress <= 0.001 && !animating && !soundtrack.paused) pauseSoundtrack();
+  if (!soundtrack) return;
+  if (progress <= 0.001 && !animating && audioGoal > 0) pauseSoundtrack();
+  updateAudio(performance.now());
 }
 
 function easeInOutCubic(t) {

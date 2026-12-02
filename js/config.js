@@ -14,7 +14,6 @@ var TREE_CONFIG = {
   },
 
   canopy: "assets/canopy/canopy.png",
-  audio: "assets/audio/soundtrack.wav",
 
   // 0 shows only the photograph, clipped to the leaf's opaque pixels.
   // Higher values tint that photograph with the colors in the leaf export.
@@ -34,6 +33,7 @@ var TREE_CONFIG = {
       caption: "",
       leaf: "assets/leaves/leaf-01.png",
       photo: "assets/photos/memory-01.png",
+      audio: "assets/audio/guitar-01.wav",
       x: 100,
       y: 100,
       w: 500,
@@ -45,6 +45,7 @@ var TREE_CONFIG = {
       caption: "",
       leaf: "assets/leaves/leaf-02.png",
       photo: "assets/photos/memory-02.png",
+      audio: "assets/audio/guitar-02.wav",
       x: 690,
       y: 70,
       w: 450,
@@ -56,6 +57,7 @@ var TREE_CONFIG = {
       caption: "",
       leaf: "assets/leaves/leaf-03.png",
       photo: "assets/photos/memory-03.png",
+      audio: "assets/audio/guitar-03.wav",
       x: 1220,
       y: 130,
       w: 480,
@@ -67,6 +69,7 @@ var TREE_CONFIG = {
       caption: "",
       leaf: "assets/leaves/leaf-04.png",
       photo: "assets/photos/memory-04.png",
+      audio: "assets/audio/guitar-04.wav",
       x: 70,
       y: 630,
       w: 520,
@@ -78,6 +81,7 @@ var TREE_CONFIG = {
       caption: "",
       leaf: "assets/leaves/leaf-05.png",
       photo: "assets/photos/memory-05.png",
+      audio: "assets/audio/guitar-05.wav",
       x: 690,
       y: 670,
       w: 460,
@@ -89,6 +93,7 @@ var TREE_CONFIG = {
       caption: "",
       leaf: "assets/leaves/leaf-06.png",
       photo: "assets/photos/memory-06.png",
+      audio: "assets/audio/guitar-06.wav",
       x: 1210,
       y: 600,
       w: 500,
