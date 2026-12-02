@@ -1,2 +1,83 @@
-# art2701_final_project
-This is the repo for ART 2701 final project
+# The Tree I Grew Here
+
+A full-screen canopy. Six leaves hold photographs. Choosing a leaf moves the view to that leaf and opens the picture. The soundtrack starts with that gesture and fades with it.
+
+The canopy drawing and the clickable leaves are separate files. Replacing the exports does not require changing the animation.
+
+## Run locally
+
+From this folder:
+
+```bash
+python3 -m http.server 4173
+```
+
+Open [http://localhost:4173](http://localhost:4173).
+
+Add `?guides=1` to draw each leaf box and its `x`, `y`, `w`, `h` values while you align an Illustrator export: [http://localhost:4173/?guides=1](http://localhost:4173/?guides=1).
+
+Use the local server rather than opening `index.html` from the desktop. Browsers block some image and audio loading from a `file://` page.
+
+## Replace the artwork
+
+Keep these names, or change the paths in `js/config.js`.
+
+| File | What it is |
+| --- | --- |
+| `assets/canopy/canopy.png` | The whole canopy, without the six clickable leaves |
+| `assets/leaves/leaf-01.png` … `leaf-06.png` | One transparent leaf each |
+| `assets/photos/memory-01.png` … `memory-06.png` | The photograph each leaf opens |
+| `assets/audio/soundtrack.wav` | One instrumental track |
+
+Export PNGs at 1×. Leaf files need a transparent background. Opaque pixels are the leaf shape, and the photograph is clipped to that shape. Transparent gaps, such as a cut-out vein, stay open. `leafTint` in `js/config.js` controls how much of the leaf export’s own color tints the photo. `0` shows the clipped photograph only.
+
+The current files are placeholders. Each photograph is labeled `PLACEHOLDER` and `Memory 1` through `Memory 6`, and the canopy image is labeled `PLACEHOLDER CANOPY`.
+
+Captions are the empty `caption` strings in `js/config.js`. A caption appears under the photograph when that leaf is open. `label` is the accessible name of the leaf.
+
+The sky around the canopy is drawn by the page. Its colors are the `SKY` values at the top of `js/sketch.js`. A canopy export with a transparent background lets that sky show through. An opaque export fills the artboard rectangle instead.
+
+The soundtrack can be WAV or MP3. Point `audio` in `js/config.js` at the file. If the file is missing or playback fails, the leaves and photographs still open. Mute keeps its setting while moving between memories.
+
+## Edit leaf positions
+
+The canopy, the leaves, and the camera share one grid. The top-left pixel of the canopy export is `(0, 0)`. `x` increases to the right and `y` increases downward. In `js/config.js`, `x` and `y` are the top-left of a leaf’s bounding box, and `w` and `h` are its width and height, in the same pixels as the export.
+
+`artboard.width` and `artboard.height` must match the canopy PNG’s pixel size. If you export a different size, change those two numbers and scale the leaf boxes with them.
+
+To copy a box from Illustrator:
+
+1. Set the document units to pixels, and set the artboard to the same size as `artboard` in `js/config.js`.
+2. Export at 1×. In the Transform panel, select the top-left reference point.
+3. Illustrator’s origin is the bottom-left of the artboard, and its Y values grow upward. Convert with:
+
+```text
+x = X
+y = artboard height − Y
+w = W
+h = H
+```
+
+Worked example, using the first placeholder leaf. The artboard is 1200 pixels tall. Illustrator shows `X = 100`, `Y = 1100`, `W = 500`, `H = 310`. Then `y = 1200 − 1100 = 100`, so the entry is `x: 100, y: 100, w: 500, h: 310`.
+
+Refresh with `?guides=1` and nudge the numbers until the outline sits on your drawing.
+
+## Edit the transition
+
+In `js/config.js`:
+
+- `timing.transitionMs` is the camera move from the canopy to a leaf. It starts at `1600`.
+- `timing.reducedMotionMs` is the shorter fade used when the visitor has Reduce Motion turned on. The camera does not travel in that case.
+
+The soundtrack fades in with the photograph and fades out on the way back. One track plays at a time. A click during a transition does not start a second move or a second copy of the audio.
+
+## Publish on GitHub Pages
+
+Paths in this project are relative, so the site can live in a project subfolder.
+
+1. Commit the files and push the branch you want to publish.
+2. In the repository on GitHub, open Settings → Pages.
+3. Under Build and deployment, choose Deploy from a branch.
+4. Choose the `main` branch and the `/ (root)` folder, then save.
+
+GitHub serves the site at `https://<user>.github.io/art2701_final_project/`. A `.nojekyll` file is included so Pages serves the folder as a static site. After it finishes deploying, open that URL and try all six leaves, Back to the tree, Escape, and mute.

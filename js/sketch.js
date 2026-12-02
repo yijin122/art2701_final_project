@@ -1,0 +1,775 @@
+// The canopy image, the leaf boxes in TREE_CONFIG, and this camera all use
+// the same pixels: artboard top-left is (0, 0), x right, y down.
+// One transition drives every leaf. Rapid clicks are ignored until it finishes.
+
+const CONFIG = TREE_CONFIG;
+const showGuides = new URLSearchParams(window.location.search).has("guides");
+
+const SKY = {
+  core: "#e6f0d6",
+  light: "#b7d3ae",
+  mid: "#3e7564",
+  shade: "#14352d",
+  deep: "#071510",
+};
+
+const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+let cam = { x: 0, y: 0, zoom: 1 };
+let progress = 0;
+let animating = false;
+let animFrom = 0;
+let animTo = 0;
+let animStart = 0;
+let animDuration = 1;
+let activeMemory = null;
+let hoverId = null;
+let lastInputWasKeyboard = false;
+let frameViews = new Map();
+let lastPhotoRect = null;
+
+let canopyImg = null;
+let assetsReady = false;
+const photoImages = {};
+const leafImages = {};
+const composites = {};
+const hotspotButtons = {};
+
+let leavesEl;
+let topbarEl;
+let hintEl;
+let captionEl;
+let backButton;
+let muteButton;
+let statusEl;
+let stageEl;
+
+let soundtrack = null;
+let audioCtx = null;
+let gainNode = null;
+let audioWired = false;
+let audioFailed = false;
+let muted = false;
+let playToken = 0;
+
+function setup() {
+  stageEl = document.getElementById("stage");
+  const view = viewSize();
+  pixelDensity(Math.min(window.devicePixelRatio || 1, 2));
+  const canvas = createCanvas(view.w, view.h);
+  canvas.parent("canvas-host");
+  fitStage();
+
+  leavesEl = document.getElementById("leaves");
+  topbarEl = document.getElementById("topbar");
+  hintEl = document.getElementById("hint");
+  captionEl = document.getElementById("caption");
+  backButton = document.getElementById("back");
+  muteButton = document.getElementById("mute");
+  statusEl = document.getElementById("status");
+
+  buildHotspots();
+  bindControls();
+  primeAudio();
+  loadArtwork();
+
+  motionQuery.addEventListener("change", () => {
+    loop();
+  });
+
+  if (showGuides) {
+    window.TREE_GUIDES = {
+      get muted() { return muted; },
+      get audioFailed() { return audioFailed; },
+      get progress() { return progress; },
+      get animating() { return animating; },
+      get active() { return activeMemory ? activeMemory.id : null; },
+      soundtrack: () => soundtrack,
+      photo: () => lastPhotoRect,
+    };
+  }
+}
+
+function windowResized() {
+  const view = viewSize();
+  resizeCanvas(view.w, view.h);
+  fitStage();
+  redraw();
+}
+
+function draw() {
+  frameViews.clear();
+  tickAnimation(performance.now());
+  cam = cameraAt(activeMemory, progress);
+
+  drawSky();
+  drawCanopy();
+
+  CONFIG.memories.forEach((memory) => {
+    if (activeMemory && memory.id === activeMemory.id) return;
+    drawLeaf(memory, 1 - smoothstep(0.05, 0.72, progress));
+  });
+
+  drawVignette();
+  drawVeil(progress);
+
+  if (activeMemory) {
+    drawLeaf(activeMemory, fragmentAlpha(progress));
+    drawFullPhoto(activeMemory, progress);
+  }
+
+  if (showGuides) drawGuides();
+
+  updateHotspots();
+  syncChrome();
+  syncAudio();
+  settleLoop();
+}
+
+function viewSize() {
+  return { w: window.innerWidth, h: window.innerHeight };
+}
+
+function fitStage() {
+  const view = viewSize();
+  stageEl.style.width = view.w + "px";
+  stageEl.style.height = view.h + "px";
+}
+
+function requestFrame() {
+  if (typeof isLooping === "function" && isLooping()) return;
+  redraw();
+}
+
+function prefersReducedMotion() {
+  return motionQuery.matches;
+}
+
+function canopyCamera() {
+  const board = CONFIG.artboard;
+  const inset = Math.min(width, height) < 720 ? 0.98 : 0.94;
+  return {
+    x: board.width / 2,
+    y: board.height / 2,
+    zoom: Math.min(width / board.width, height / board.height) * inset,
+  };
+}
+
+function memoryCamera(memory) {
+  const reach = Math.max(memory.w, memory.h);
+  return {
+    x: memory.x + memory.w / 2,
+    y: memory.y + memory.h / 2,
+    zoom: (Math.min(width, height) * 0.84) / reach,
+  };
+}
+
+function cameraAt(memory, amount) {
+  const home = canopyCamera();
+  if (!memory || prefersReducedMotion() || amount <= 0) return home;
+  const close = memoryCamera(memory);
+  return {
+    x: lerp(home.x, close.x, amount),
+    y: lerp(home.y, close.y, amount),
+    zoom: Math.exp(lerp(Math.log(home.zoom), Math.log(close.zoom), amount)),
+  };
+}
+
+function worldToScreen(wx, wy) {
+  return {
+    x: width / 2 + (wx - cam.x) * cam.zoom,
+    y: height / 2 + (wy - cam.y) * cam.zoom,
+  };
+}
+
+function leafView(memory) {
+  const cached = frameViews.get(memory.id);
+  if (cached) return cached;
+
+  const phase = phaseFor(memory);
+  const time = millis();
+  const reduced = prefersReducedMotion();
+  const settle = activeMemory && activeMemory.id === memory.id
+    ? 1 - progress
+    : 1 - progress * 0.4;
+  const amp = reduced ? 0 : 7 * Math.max(0, settle);
+  const dx = Math.sin(time * 0.00055 + phase) * amp
+    + Math.sin(time * 0.00031 + phase * 1.7) * amp * 0.35;
+  const dy = Math.cos(time * 0.00042 + phase) * amp * 0.65;
+  const rot = reduced ? 0 : Math.sin(time * 0.00048 + phase) * 0.028 * Math.max(0, settle);
+  const hovered = hoverId === memory.id && progress < 0.04 && !reduced;
+  const scale = hovered ? 1.045 : 1;
+  const center = worldToScreen(memory.x + memory.w / 2, memory.y + memory.h / 2);
+  const view = {
+    cx: center.x + dx,
+    cy: center.y + dy,
+    w: memory.w * cam.zoom * scale,
+    h: memory.h * cam.zoom * scale,
+    rot,
+  };
+  frameViews.set(memory.id, view);
+  return view;
+}
+
+function phaseFor(memory) {
+  const index = CONFIG.memories.findIndex((item) => item.id === memory.id);
+  return index * 1.31 + 0.4;
+}
+
+function drawSky() {
+  const ctx = drawingContext;
+  const gradient = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.4,
+    Math.min(width, height) * 0.04,
+    width * 0.5,
+    height * 0.42,
+    Math.max(width, height) * 0.75
+  );
+  gradient.addColorStop(0, SKY.core);
+  gradient.addColorStop(0.2, SKY.light);
+  gradient.addColorStop(0.48, SKY.mid);
+  gradient.addColorStop(0.76, SKY.shade);
+  gradient.addColorStop(1, SKY.deep);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, height);
+}
+
+function drawCanopy() {
+  const ctx = drawingContext;
+  const board = CONFIG.artboard;
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.scale(cam.zoom, cam.zoom);
+  ctx.translate(-cam.x, -cam.y);
+  const source = imageSource(canopyImg);
+  if (source) {
+    ctx.drawImage(source, 0, 0, board.width, board.height);
+  }
+  ctx.restore();
+}
+
+function drawLeaf(memory, alpha) {
+  if (!assetsReady || alpha <= 0.01) return;
+  const view = leafView(memory);
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.translate(view.cx, view.cy);
+  ctx.rotate(view.rot);
+  ctx.globalAlpha = alpha;
+  const lit = hoverId === memory.id && progress < 0.05;
+  ctx.shadowColor = lit ? "rgba(255, 236, 196, 0.55)" : "rgba(0, 0, 0, 0.32)";
+  ctx.shadowBlur = lit ? 26 : 16;
+  ctx.shadowOffsetY = lit ? 0 : 7;
+  const composite = composites[memory.id];
+  if (composite) {
+    ctx.drawImage(composite, -view.w / 2, -view.h / 2, view.w, view.h);
+  } else {
+    ctx.fillStyle = "#c8b89a";
+    ctx.fillRect(-view.w / 2, -view.h / 2, view.w, view.h);
+  }
+  ctx.restore();
+}
+
+function drawVignette() {
+  const ctx = drawingContext;
+  const gradient = ctx.createRadialGradient(
+    width / 2,
+    height / 2,
+    Math.min(width, height) * 0.38,
+    width / 2,
+    height / 2,
+    Math.max(width, height) * 0.72
+  );
+  gradient.addColorStop(0, "rgba(0, 0, 0, 0)");
+  gradient.addColorStop(1, "rgba(0, 0, 0, 0.28)");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width, height);
+}
+
+function drawVeil(amount) {
+  const alpha = amount * (prefersReducedMotion() ? 0.58 : 0.5);
+  if (alpha <= 0) return;
+  drawingContext.save();
+  drawingContext.fillStyle = "rgba(5, 14, 12, " + alpha + ")";
+  drawingContext.fillRect(0, 0, width, height);
+  drawingContext.restore();
+}
+
+function fragmentAlpha(amount) {
+  if (prefersReducedMotion()) return 1 - smoothstep(0.15, 0.85, amount);
+  return 1 - smoothstep(0.48, 0.96, amount);
+}
+
+function photoReveal(amount) {
+  if (prefersReducedMotion()) return smoothstep(0.08, 0.92, amount);
+  return smoothstep(0.36, 0.92, amount);
+}
+
+function drawFullPhoto(memory, amount) {
+  const img = photoImages[memory.id];
+  const size = pixelSize(img);
+  const reveal = photoReveal(amount);
+  if (!img || size.w < 2 || reveal <= 0.004) {
+    lastPhotoRect = null;
+    return;
+  }
+
+  const fitted = containPhoto(img);
+  const settle = prefersReducedMotion() ? 1 : lerp(0.94, 1, smoothstep(0.36, 1, amount));
+  const rect = {
+    w: fitted.w * settle,
+    h: fitted.h * settle,
+    cx: fitted.cx,
+    cy: fitted.cy,
+  };
+  rect.x = rect.cx - rect.w / 2;
+  rect.y = rect.cy - rect.h / 2;
+  lastPhotoRect = {
+    x: rect.x,
+    y: rect.y,
+    w: rect.w,
+    h: rect.h,
+    naturalW: size.w,
+    naturalH: size.h,
+  };
+
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.globalAlpha = reveal;
+  ctx.shadowColor = "rgba(0, 0, 0, 0.38)";
+  ctx.shadowBlur = 26;
+  const source = imageSource(img);
+  if (source) ctx.drawImage(source, rect.x, rect.y, rect.w, rect.h);
+  ctx.restore();
+}
+
+function containPhoto(img) {
+  const size = pixelSize(img);
+  const top = 78;
+  const bottom = activeMemory && activeMemory.caption ? 148 : 100;
+  const maxW = Math.max(48, width - 40);
+  const maxH = Math.max(48, height - top - bottom);
+  const scale = Math.min(maxW / size.w, maxH / size.h);
+  const w = size.w * scale;
+  const h = size.h * scale;
+  const x = (width - w) / 2;
+  const y = top + (maxH - h) / 2;
+  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+}
+
+function drawGuides() {
+  const ctx = drawingContext;
+  const board = CONFIG.artboard;
+  ctx.save();
+  ctx.translate(width / 2, height / 2);
+  ctx.scale(cam.zoom, cam.zoom);
+  ctx.translate(-cam.x, -cam.y);
+  ctx.strokeStyle = "rgba(255, 48, 168, 0.95)";
+  ctx.fillStyle = "rgba(255, 48, 168, 0.95)";
+  ctx.lineWidth = 2 / cam.zoom;
+  ctx.font = 15 / cam.zoom + "px sans-serif";
+  ctx.strokeRect(0, 0, board.width, board.height);
+  CONFIG.memories.forEach((memory) => {
+    ctx.strokeRect(memory.x, memory.y, memory.w, memory.h);
+    ctx.fillText(
+      memory.id + "  x:" + memory.x + " y:" + memory.y + "  " + memory.w + "×" + memory.h,
+      memory.x,
+      Math.max(16 / cam.zoom, memory.y - 8 / cam.zoom)
+    );
+  });
+  ctx.restore();
+}
+
+function buildComposites() {
+  const tint = Number.isFinite(CONFIG.leafTint) ? CONFIG.leafTint : 0.14;
+  CONFIG.memories.forEach((memory) => {
+    const w = Math.max(2, Math.round(memory.w * 2));
+    const h = Math.max(2, Math.round(memory.h * 2));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    const photo = photoImages[memory.id];
+    const leaf = leafImages[memory.id];
+
+    const photoSize = pixelSize(photo);
+    if (photo && photoSize.w > 1) {
+      drawCover(ctx, imageSource(photo), photoSize.w, photoSize.h, w, h);
+    } else {
+      ctx.fillStyle = "#b7a48a";
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = "#1c1914";
+      ctx.font = Math.round(h * 0.16) + "px Georgia, serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(memory.label, w / 2, h / 2);
+    }
+
+    if (leaf && pixelSize(leaf).w > 1) {
+      const leafSource = imageSource(leaf);
+      ctx.globalCompositeOperation = "destination-in";
+      ctx.drawImage(leafSource, 0, 0, w, h);
+      if (tint > 0) {
+        ctx.globalCompositeOperation = "source-atop";
+        ctx.globalAlpha = tint;
+        ctx.drawImage(leafSource, 0, 0, w, h);
+      }
+    }
+
+    composites[memory.id] = canvas;
+  });
+}
+
+function drawCover(ctx, source, sourceW, sourceH, w, h) {
+  if (!source) return;
+  const scale = Math.max(w / sourceW, h / sourceH);
+  const dw = sourceW * scale;
+  const dh = sourceH * scale;
+  ctx.drawImage(source, (w - dw) / 2, (h - dh) / 2, dw, dh);
+}
+
+function pixelSize(img) {
+  if (!img) return { w: 0, h: 0 };
+  return {
+    w: img.naturalWidth || img.width || 0,
+    h: img.naturalHeight || img.height || 0,
+  };
+}
+
+function imageSource(img) {
+  if (pixelSize(img).w < 2) return null;
+  return img.canvas || img.elt || img;
+}
+
+function loadBitmap(src) {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => {
+      console.warn("Could not load " + src);
+      resolve(null);
+    };
+    image.src = src;
+  });
+}
+
+function loadArtwork() {
+  const jobs = [
+    loadBitmap(CONFIG.canopy).then((image) => {
+      canopyImg = image;
+    }),
+  ];
+  CONFIG.memories.forEach((memory) => {
+    jobs.push(loadBitmap(memory.photo).then((image) => {
+      photoImages[memory.id] = image;
+    }));
+    jobs.push(loadBitmap(memory.leaf).then((image) => {
+      leafImages[memory.id] = image;
+    }));
+  });
+  Promise.all(jobs).then(() => {
+    buildComposites();
+    warnIfExportsDiffer();
+    assetsReady = true;
+    redraw();
+  });
+}
+
+function warnIfExportsDiffer() {
+  const board = CONFIG.artboard;
+  const canopySize = pixelSize(canopyImg);
+  if (canopySize.w > 1 &&
+      (canopySize.w !== board.width || canopySize.h !== board.height)) {
+    console.warn(
+      "Canopy image is " + canopySize.w + "×" + canopySize.h +
+      ", but artboard is " + board.width + "×" + board.height +
+      ". Set artboard in js/config.js to the exported pixel size."
+    );
+  }
+
+  CONFIG.memories.forEach((memory) => {
+    const leaf = leafImages[memory.id];
+    const leafSize = pixelSize(leaf);
+    if (leafSize.w < 2 || memory.h === 0) return;
+    const imageAspect = leafSize.w / leafSize.h;
+    const boxAspect = memory.w / memory.h;
+    if (Math.abs(imageAspect - boxAspect) > 0.12) {
+      console.warn(
+        memory.id + ": leaf image is " + leafSize.w + "×" + leafSize.h +
+        " and its box is " + memory.w + "×" + memory.h +
+        ". The image is stretched to the box."
+      );
+    }
+  });
+}
+
+function fullDuration() {
+  return prefersReducedMotion() ? CONFIG.timing.reducedMotionMs : CONFIG.timing.transitionMs;
+}
+
+function openMemory(memory) {
+  if (!assetsReady || !memory || animating || progress > 0.001) return;
+  activeMemory = memory;
+  startAnimation(1);
+  leavesEl.hidden = true;
+  backButton.hidden = false;
+  loop();
+  try {
+    beginSoundtrack();
+  } catch (error) {
+    failAudio();
+  }
+  if (lastInputWasKeyboard) backButton.focus({ focusVisible: true });
+}
+
+function returnToTree() {
+  if (animating && animTo === 0) return;
+  if (progress <= 0.001) {
+    if (!activeMemory) return;
+    activeMemory = null;
+    leavesEl.hidden = false;
+    backButton.hidden = true;
+    pauseSoundtrack();
+    return;
+  }
+  startAnimation(0);
+  loop();
+}
+
+function startAnimation(target) {
+  if (animating && animTo === target) return;
+  animFrom = progress;
+  animTo = target;
+  animStart = performance.now();
+  const distance = Math.abs(target - progress);
+  animDuration = Math.max(90, fullDuration() * (distance || 1));
+  animating = distance > 0.001;
+  if (!animating) progress = target;
+}
+
+function tickAnimation(now) {
+  if (!animating) return;
+  const u = Math.min(1, (now - animStart) / animDuration);
+  progress = animFrom + (animTo - animFrom) * easeInOutCubic(u);
+  if (u < 1) return;
+  progress = animTo;
+  animating = false;
+  finishAnimation();
+}
+
+function finishAnimation() {
+  if (progress <= 0.001) {
+    const returning = activeMemory;
+    activeMemory = null;
+    progress = 0;
+    leavesEl.hidden = false;
+    announce("Returned to the tree");
+    pauseSoundtrack();
+    if (lastInputWasKeyboard && returning && hotspotButtons[returning.id]) {
+      hotspotButtons[returning.id].focus({ focusVisible: true });
+    } else if (document.activeElement === backButton) {
+      backButton.blur();
+    }
+    backButton.hidden = true;
+    return;
+  }
+
+  if (activeMemory) {
+    const caption = activeMemory.caption ? ". " + activeMemory.caption : "";
+    announce(activeMemory.label + caption);
+    if (lastInputWasKeyboard) backButton.focus({ focusVisible: true });
+  }
+}
+
+function announce(text) {
+  statusEl.textContent = "";
+  statusEl.textContent = text;
+}
+
+function buildHotspots() {
+  CONFIG.memories.forEach((memory) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "leaf-hit";
+    button.dataset.id = memory.id;
+    button.setAttribute("aria-label", memory.label);
+    button.addEventListener("click", (event) => {
+      lastInputWasKeyboard = event.detail === 0;
+      openMemory(memory);
+    });
+    button.addEventListener("mouseenter", () => {
+      hoverId = memory.id;
+      requestFrame();
+    });
+    button.addEventListener("mouseleave", () => {
+      if (hoverId === memory.id) hoverId = null;
+      requestFrame();
+    });
+    button.addEventListener("focus", () => {
+      hoverId = memory.id;
+      requestFrame();
+    });
+    button.addEventListener("blur", () => {
+      if (hoverId === memory.id) hoverId = null;
+      requestFrame();
+    });
+    leavesEl.appendChild(button);
+    hotspotButtons[memory.id] = button;
+  });
+}
+
+function updateHotspots() {
+  const show = assetsReady && !animating && progress <= 0.001 && !activeMemory;
+  leavesEl.hidden = !show;
+  if (!show) return;
+  CONFIG.memories.forEach((memory) => {
+    const button = hotspotButtons[memory.id];
+    const view = leafView(memory);
+    button.style.left = (view.cx - view.w / 2) + "px";
+    button.style.top = (view.cy - view.h / 2) + "px";
+    button.style.width = view.w + "px";
+    button.style.height = view.h + "px";
+    button.style.transform = "rotate(" + view.rot + "rad)";
+  });
+}
+
+function toggleMute() {
+  if (audioFailed) return;
+  muted = !muted;
+  muteButton.setAttribute("aria-pressed", String(muted));
+  muteButton.setAttribute("aria-label", muted ? "Unmute soundtrack" : "Mute soundtrack");
+  if (!muted && progress > 0.01) beginSoundtrack();
+  else applyGain();
+}
+
+function bindControls() {
+  backButton.addEventListener("click", (event) => {
+    lastInputWasKeyboard = event.detail === 0;
+    returnToTree();
+  });
+
+  muteButton.addEventListener("click", () => {
+    toggleMute();
+  });
+
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") lastInputWasKeyboard = true;
+    if (event.key === "Escape") {
+      lastInputWasKeyboard = true;
+      event.preventDefault();
+      returnToTree();
+    }
+  });
+}
+
+function syncChrome() {
+  hintEl.hidden = progress > 0.12;
+  topbarEl.classList.toggle("is-quiet", progress > 0.45);
+  const showBack = animating || progress > 0.02;
+  backButton.hidden = !showBack;
+
+  const caption = activeMemory && progress > 0.7 ? activeMemory.caption : "";
+  if (caption) {
+    captionEl.hidden = false;
+    captionEl.textContent = caption;
+  } else {
+    captionEl.hidden = true;
+    captionEl.textContent = "";
+  }
+}
+
+function settleLoop() {
+  const restingInMemory = !animating && progress >= 0.999;
+  const restingInCanopy = !animating && progress <= 0.001;
+  const shouldLoop = !(restingInMemory || (restingInCanopy && prefersReducedMotion()));
+  if (shouldLoop && !isLooping()) loop();
+  else if (!shouldLoop && isLooping()) noLoop();
+}
+
+function primeAudio() {
+  soundtrack = new Audio(CONFIG.audio);
+  soundtrack.loop = true;
+  soundtrack.preload = "auto";
+  soundtrack.playsInline = true;
+  soundtrack.setAttribute("playsinline", "");
+  soundtrack.addEventListener("error", () => {
+    failAudio();
+  });
+}
+
+function ensureGraph() {
+  if (audioWired || audioFailed || !soundtrack) return;
+  try {
+    const Context = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new Context();
+    const source = audioCtx.createMediaElementSource(soundtrack);
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = 0;
+    source.connect(gainNode);
+    gainNode.connect(audioCtx.destination);
+    audioWired = true;
+  } catch (error) {
+    failAudio();
+  }
+}
+
+function failAudio() {
+  if (audioFailed) return;
+  audioFailed = true;
+  muteButton.setAttribute("aria-disabled", "true");
+  muteButton.setAttribute("aria-label", "Soundtrack unavailable");
+}
+
+function applyGain() {
+  const level = muted || audioFailed ? 0 : photoReveal(progress);
+  if (gainNode) gainNode.gain.value = level;
+  else if (soundtrack && !audioFailed) {
+    try {
+      soundtrack.volume = level;
+    } catch (error) {
+      // Some mobile browsers ignore element volume. The gain node is the real fade.
+    }
+  }
+  if (soundtrack) soundtrack.muted = muted;
+}
+
+function beginSoundtrack() {
+  if (audioFailed) return;
+  ensureGraph();
+  if (audioFailed || !soundtrack) return;
+  if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+  applyGain();
+  if (!soundtrack.paused) return;
+  const token = ++playToken;
+  const pending = soundtrack.play();
+  if (pending && pending.then) {
+    pending.then(() => {
+      if (token !== playToken) soundtrack.pause();
+    }).catch(() => {
+      failAudio();
+    });
+  }
+}
+
+function pauseSoundtrack() {
+  playToken += 1;
+  if (soundtrack && !soundtrack.paused) soundtrack.pause();
+  applyGain();
+}
+
+function syncAudio() {
+  if (!soundtrack || audioFailed) return;
+  applyGain();
+  if (progress <= 0.001 && !animating && !soundtrack.paused) pauseSoundtrack();
+}
+
+function easeInOutCubic(t) {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function smoothstep(edge0, edge1, value) {
+  const span = edge1 - edge0;
+  const t = span === 0 ? 1 : Math.min(1, Math.max(0, (value - edge0) / span));
+  return t * t * (3 - 2 * t);
+}
