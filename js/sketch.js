@@ -5,6 +5,25 @@
 const CONFIG = TREE_CONFIG;
 const showGuides = new URLSearchParams(window.location.search).has("guides");
 
+const REST_FILTER = "grayscale(1) contrast(1.45) sepia(1) hue-rotate(88deg) saturate(7) brightness(0.58)";
+const REST_SCALE = 0.58;
+const HOVER_SCALE = 1.22;
+
+const SPRIGS = [
+  { id: "sprig-a", x: 470, y: 8, w: 168, h: 96 },
+  { id: "sprig-b", x: 8, y: 210, w: 128, h: 76 },
+  { id: "sprig-c", x: 575, y: 300, w: 118, h: 72 },
+  { id: "sprig-d", x: 1040, y: 18, w: 146, h: 86 },
+  { id: "sprig-e", x: 1648, y: 24, w: 140, h: 84 },
+  { id: "sprig-f", x: 470, y: 500, w: 136, h: 82 },
+  { id: "sprig-g", x: 1090, y: 430, w: 150, h: 88 },
+  { id: "sprig-h", x: 1688, y: 340, w: 100, h: 64 },
+  { id: "sprig-i", x: 250, y: 990, w: 176, h: 98 },
+  { id: "sprig-j", x: 900, y: 1020, w: 158, h: 90 },
+  { id: "sprig-k", x: 1520, y: 990, w: 168, h: 94 },
+  { id: "sprig-l", x: 8, y: 760, w: 112, h: 68 },
+];
+
 const SKY = {
   core: "#e6f0d6",
   light: "#b7d3ae",
@@ -32,6 +51,7 @@ let gazeY = 0;
 let gust = 0;
 let lastGazeTick = 0;
 const heldArrows = new Set();
+const hoverMix = {};
 let lastInputWasKeyboard = false;
 let frameViews = new Map();
 let lastPhotoRect = null;
@@ -41,6 +61,7 @@ let assetsReady = false;
 const photoImages = {};
 const leafImages = {};
 const composites = {};
+const sprigStamps = [];
 const hotspotButtons = {};
 
 let leavesEl;
@@ -114,6 +135,7 @@ function draw() {
 
   drawSky();
   drawCanopy();
+  drawSprigs(1 - smoothstep(0.04, 0.55, progress));
 
   CONFIG.memories.forEach((memory) => {
     if (activeMemory && memory.id === activeMemory.id) return;
@@ -218,8 +240,11 @@ function leafView(memory) {
   const rot = reduced ? 0 : Math.sin(time * 0.00048 + phase) * 0.028 * breeze
     + gazeX * 0.09 * breeze
     + flutter * gust * 0.05 * breeze;
-  const hovered = hoverId === memory.id && progress < 0.04 && !reduced;
-  const scale = hovered ? 1.045 : 1;
+  const isMemory = CONFIG.memories.some((item) => item.id === memory.id);
+  const hover = isMemory ? hoverReveal(memory) : 0;
+  const opening = activeMemory && activeMemory.id === memory.id ? progress : 0;
+  const grown = lerp(HOVER_SCALE, 1.02, opening);
+  const scale = isMemory ? lerp(REST_SCALE, grown, Math.max(hover, opening)) : 1;
   const center = worldToScreen(memory.x + memory.w / 2, memory.y + memory.h / 2);
   const view = {
     cx: center.x + dx,
@@ -227,6 +252,7 @@ function leafView(memory) {
     w: memory.w * cam.zoom * scale,
     h: memory.h * cam.zoom * scale,
     rot,
+    hover,
   };
   frameViews.set(memory.id, view);
   return view;
@@ -234,7 +260,17 @@ function leafView(memory) {
 
 function phaseFor(memory) {
   const index = CONFIG.memories.findIndex((item) => item.id === memory.id);
-  return index * 1.31 + 0.4;
+  return (index < 0 ? memory.x * 0.01 : index) * 1.31 + 0.4;
+}
+
+function hoverReveal(memory) {
+  const want = hoverId === memory.id && progress < 0.12 ? 1 : 0;
+  const previous = hoverMix[memory.id] || 0;
+  const next = prefersReducedMotion()
+    ? want
+    : previous + (want - previous) * 0.18;
+  hoverMix[memory.id] = Math.abs(next - want) < 0.01 ? want : next;
+  return hoverMix[memory.id];
 }
 
 function drawSky() {
@@ -273,23 +309,78 @@ function drawCanopy() {
 function drawLeaf(memory, alpha) {
   if (!assetsReady || alpha <= 0.01) return;
   const view = leafView(memory);
+  const composite = composites[memory.id];
+  const reveal = view.hover;
+  if (reveal < 0.995) drawLeafLayer(view, composite, alpha * (1 - reveal), true);
+  if (reveal > 0.005) drawLeafLayer(view, composite, alpha * reveal, false);
+}
+
+function drawLeafLayer(view, composite, alpha, filtered) {
+  if (alpha <= 0.01) return;
   const ctx = drawingContext;
   ctx.save();
   ctx.translate(view.cx, view.cy);
   ctx.rotate(view.rot);
   ctx.globalAlpha = alpha;
-  const lit = hoverId === memory.id && progress < 0.05;
-  ctx.shadowColor = lit ? "rgba(255, 236, 196, 0.55)" : "rgba(0, 0, 0, 0.32)";
-  ctx.shadowBlur = lit ? 26 : 16;
-  ctx.shadowOffsetY = lit ? 0 : 7;
-  const composite = composites[memory.id];
+  ctx.filter = filtered ? REST_FILTER : "none";
+  ctx.shadowColor = filtered ? "rgba(8, 28, 16, 0.45)" : "rgba(255, 236, 196, 0.55)";
+  ctx.shadowBlur = filtered ? 12 : 26;
+  ctx.shadowOffsetY = filtered ? 6 : 0;
   if (composite) {
     ctx.drawImage(composite, -view.w / 2, -view.h / 2, view.w, view.h);
   } else {
-    ctx.fillStyle = "#c8b89a";
+    ctx.fillStyle = filtered ? "#1d4a32" : "#c8b89a";
     ctx.fillRect(-view.w / 2, -view.h / 2, view.w, view.h);
   }
   ctx.restore();
+}
+
+function drawSprigs(alpha) {
+  if (!assetsReady || alpha <= 0.01 || !sprigStamps.length) return;
+  SPRIGS.forEach((sprig, index) => {
+    const stamp = sprigStamps[index % sprigStamps.length];
+    const view = leafView(sprig);
+    const ctx = drawingContext;
+    ctx.save();
+    ctx.translate(view.cx, view.cy);
+    ctx.rotate(view.rot + sprig.x * 0.002);
+    ctx.globalAlpha = alpha * 0.95;
+    ctx.shadowColor = "rgba(4, 16, 8, 0.45)";
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 5;
+    ctx.drawImage(stamp, -view.w / 2, -view.h / 2, view.w, view.h);
+    ctx.restore();
+  });
+}
+
+function buildSprigStamps() {
+  sprigStamps.length = 0;
+  CONFIG.memories.forEach((memory) => {
+    const leaf = leafImages[memory.id];
+    const size = pixelSize(leaf);
+    if (!leaf || size.w < 2) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = size.w;
+    canvas.height = size.h;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(imageSource(leaf), 0, 0, size.w, size.h);
+    const pixels = ctx.getImageData(0, 0, size.w, size.h);
+    const data = pixels.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i + 3];
+      if (alpha < 16) {
+        data[i + 3] = 0;
+        continue;
+      }
+      const shade = alpha / 255;
+      data[i] = 6;
+      data[i + 1] = Math.round(28 + 110 * shade);
+      data[i + 2] = 18;
+      data[i + 3] = Math.min(255, Math.round(alpha * 1.45));
+    }
+    ctx.putImageData(pixels, 0, 0);
+    sprigStamps.push(canvas);
+  });
 }
 
 function drawVignette() {
@@ -517,6 +608,7 @@ function loadArtwork() {
   });
   Promise.all(jobs).then(() => {
     buildComposites();
+    buildSprigStamps();
     warnIfExportsDiffer();
     assetsReady = true;
     redraw();
