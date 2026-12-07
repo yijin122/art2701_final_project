@@ -10,31 +10,46 @@ const REST_SCALE = 0.58;
 const HOVER_SCALE = 1.22;
 
 const SPRIGS = [
-  { id: "sprig-a", x: 470, y: 8, w: 168, h: 96 },
-  { id: "sprig-b", x: 8, y: 210, w: 128, h: 76 },
-  { id: "sprig-c", x: 575, y: 300, w: 118, h: 72 },
-  { id: "sprig-d", x: 1040, y: 18, w: 146, h: 86 },
-  { id: "sprig-e", x: 1648, y: 24, w: 140, h: 84 },
-  { id: "sprig-f", x: 470, y: 500, w: 136, h: 82 },
-  { id: "sprig-g", x: 1090, y: 430, w: 150, h: 88 },
-  { id: "sprig-h", x: 1688, y: 340, w: 100, h: 64 },
-  { id: "sprig-i", x: 250, y: 990, w: 176, h: 98 },
-  { id: "sprig-j", x: 900, y: 1020, w: 158, h: 90 },
-  { id: "sprig-k", x: 1520, y: 990, w: 168, h: 94 },
-  { id: "sprig-l", x: 8, y: 760, w: 112, h: 68 },
+  { id: "sprig-a", x: 640, y: 110, w: 170, h: 55, shape: 0, turn: 0 },
+  { id: "sprig-b", x: 1500, y: 80, w: 148, h: 75, shape: 1, turn: -15 * Math.PI / 180 },
+  { id: "sprig-c", x: 320, y: 360, w: 138, h: 80, shape: 2, turn: 12 * Math.PI / 180 },
+  { id: "sprig-d", x: 180, y: 420, w: 160, h: 56, shape: 3, turn: -8 * Math.PI / 180 },
+  { id: "sprig-e", x: 1040, y: 400, w: 164, h: 64, shape: 4, turn: 0 },
+  { id: "sprig-f", x: 1540, y: 640, w: 150, h: 75, shape: 5, turn: 15 * Math.PI / 180 },
+  { id: "sprig-g", x: 1600, y: 220, w: 170, h: 55, shape: 0, turn: -12 * Math.PI / 180 },
+  { id: "sprig-h", x: 250, y: 520, w: 148, h: 75, shape: 1, turn: 8 * Math.PI / 180 },
+  { id: "sprig-i", x: 900, y: 640, w: 138, h: 80, shape: 2, turn: 15 * Math.PI / 180 },
+  { id: "sprig-j", x: 1700, y: 340, w: 160, h: 56, shape: 3, turn: -15 * Math.PI / 180 },
+  { id: "sprig-k", x: 220, y: 640, w: 164, h: 64, shape: 4, turn: 0 },
+  { id: "sprig-l", x: 680, y: 700, w: 150, h: 75, shape: 5, turn: -15 * Math.PI / 180 },
+];
+
+const SPRIG_TINTS = [
+  [186, 214, 108],
+  [48, 132, 82],
+  [104, 176, 156],
+  [198, 204, 86],
+  [34, 98, 66],
+  [132, 184, 92],
+  [78, 156, 122],
+  [170, 198, 74],
+  [46, 128, 98],
+  [214, 216, 142],
+  [88, 164, 70],
+  [124, 158, 140],
 ];
 
 const SKY = {
-  core: "#e6f0d6",
-  light: "#b7d3ae",
-  mid: "#3e7564",
-  shade: "#14352d",
-  deep: "#071510",
+  core: "#eef2f4",
+  light: "#d5dee5",
+  mid: "#c0ccd4",
+  shade: "#a8b6c0",
+  deep: "#8f9eaa",
 };
 
 const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-let cam = { x: 0, y: 0, zoom: 1 };
+let cam = { x: 0, y: 0, zoomX: 1, zoomY: 1 };
 let progress = 0;
 let animating = false;
 let animFrom = 0;
@@ -52,6 +67,7 @@ let gust = 0;
 let lastGazeTick = 0;
 const heldArrows = new Set();
 const hoverMix = {};
+const windMix = {};
 let lastInputWasKeyboard = false;
 let frameViews = new Map();
 let lastPhotoRect = null;
@@ -179,21 +195,34 @@ function prefersReducedMotion() {
 
 function canopyCamera() {
   const board = CONFIG.artboard;
-  const inset = Math.min(width, height) < 720 ? 0.98 : 0.94;
-  const look = prefersReducedMotion() ? 0 : 1 - progress;
+  const fitX = width / board.width;
+  const fitY = height / board.height;
+  const maxStretch = 1.18;
+  let zoomX = fitX;
+  let zoomY = fitY;
+  if (fitY > fitX * maxStretch) {
+    zoomX = fitY / maxStretch;
+    zoomY = fitY;
+  } else if (fitX > fitY * maxStretch) {
+    zoomX = fitX;
+    zoomY = fitX / maxStretch;
+  }
   return {
-    x: board.width / 2 + gazeX * board.width * 0.03 * look,
-    y: board.height / 2 + gazeY * board.height * 0.028 * look,
-    zoom: Math.min(width / board.width, height / board.height) * inset,
+    x: board.width / 2,
+    y: board.height - height / (2 * zoomY),
+    zoomX,
+    zoomY,
   };
 }
 
 function memoryCamera(memory) {
   const reach = Math.max(memory.w, memory.h);
+  const zoom = (Math.min(width, height) * 0.84) / reach;
   return {
     x: memory.x + memory.w / 2,
     y: memory.y + memory.h / 2,
-    zoom: (Math.min(width, height) * 0.84) / reach,
+    zoomX: zoom,
+    zoomY: zoom,
   };
 }
 
@@ -204,14 +233,15 @@ function cameraAt(memory, amount) {
   return {
     x: lerp(home.x, close.x, amount),
     y: lerp(home.y, close.y, amount),
-    zoom: Math.exp(lerp(Math.log(home.zoom), Math.log(close.zoom), amount)),
+    zoomX: Math.exp(lerp(Math.log(home.zoomX), Math.log(close.zoomX), amount)),
+    zoomY: Math.exp(lerp(Math.log(home.zoomY), Math.log(close.zoomY), amount)),
   };
 }
 
 function worldToScreen(wx, wy) {
   return {
-    x: width / 2 + (wx - cam.x) * cam.zoom,
-    y: height / 2 + (wy - cam.y) * cam.zoom,
+    x: width / 2 + (wx - cam.x) * cam.zoomX,
+    y: height / 2 + (wy - cam.y) * cam.zoomY,
   };
 }
 
@@ -231,31 +261,53 @@ function leafView(memory) {
     + ((memory.y / CONFIG.artboard.height) - 0.5) * gazeY;
   const travel = 0.82 + 0.18 * Math.sin(time * 0.0014 - along * 3 + phase);
   const flutter = Math.sin(time * 0.0022 + phase);
-  const dx = Math.sin(time * 0.00055 + phase) * amp
+  let dx = Math.sin(time * 0.00055 + phase) * amp
     + Math.sin(time * 0.00031 + phase * 1.7) * amp * 0.35
     + (gazeX * 46 + gust * gazeX * 18) * breeze * travel
     + flutter * gust * 10 * breeze;
-  const dy = Math.cos(time * 0.00042 + phase) * amp * 0.65
+  let dy = Math.cos(time * 0.00042 + phase) * amp * 0.65
     + gazeY * 36 * breeze * travel;
+  const center = worldToScreen(memory.x + memory.w / 2, memory.y + memory.h / 2);
+  const wind = localWind(memory.id, center.x, center.y);
+  const gustle = Math.sin(time * 0.0021 + phase);
+  const sway = Math.sin(time * 0.00135 + phase * 1.4);
+  dx += wind * (gustle * 7 + sway * 12);
+  dy += wind * Math.cos(time * 0.0017 + phase) * 5;
   const rot = reduced ? 0 : Math.sin(time * 0.00048 + phase) * 0.028 * breeze
     + gazeX * 0.09 * breeze
-    + flutter * gust * 0.05 * breeze;
+    + flutter * gust * 0.05 * breeze
+    + wind * sway * 0.22;
   const isMemory = CONFIG.memories.some((item) => item.id === memory.id);
   const hover = isMemory ? hoverReveal(memory) : 0;
   const opening = activeMemory && activeMemory.id === memory.id ? progress : 0;
   const grown = lerp(HOVER_SCALE, 1.02, opening);
   const scale = isMemory ? lerp(REST_SCALE, grown, Math.max(hover, opening)) : 1;
-  const center = worldToScreen(memory.x + memory.w / 2, memory.y + memory.h / 2);
   const view = {
     cx: center.x + dx,
     cy: center.y + dy,
-    w: memory.w * cam.zoom * scale,
-    h: memory.h * cam.zoom * scale,
+    w: memory.w * cam.zoomX * scale,
+    h: memory.h * cam.zoomY * scale,
     rot,
     hover,
+    opening,
   };
   frameViews.set(memory.id, view);
   return view;
+}
+
+function localWind(id, cx, cy) {
+  let target = 0;
+  if (pointerKnown && !prefersReducedMotion()) {
+    const dx = pointerX * width - cx;
+    const dy = pointerY * height - cy;
+    const dist = Math.hypot(dx, dy);
+    const reach = Math.min(width, height) * 0.32;
+    if (dist < reach) target = (1 - dist / reach) ** 1.35;
+  }
+  const previous = windMix[id] || 0;
+  const next = prefersReducedMotion() ? target : previous + (target - previous) * 0.1;
+  windMix[id] = Math.abs(next - target) < 0.008 ? target : next;
+  return windMix[id];
 }
 
 function phaseFor(memory) {
@@ -276,8 +328,8 @@ function hoverReveal(memory) {
 function drawSky() {
   const ctx = drawingContext;
   const gradient = ctx.createRadialGradient(
-    width * (0.5 + gazeX * 0.06),
-    height * (0.4 + gazeY * 0.05),
+    width * 0.5,
+    height * 0.4,
     Math.min(width, height) * 0.04,
     width * 0.5,
     height * 0.42,
@@ -297,7 +349,7 @@ function drawCanopy() {
   const board = CONFIG.artboard;
   ctx.save();
   ctx.translate(width / 2, height / 2);
-  ctx.scale(cam.zoom, cam.zoom);
+  ctx.scale(cam.zoomX, cam.zoomY);
   ctx.translate(-cam.x, -cam.y);
   const source = imageSource(canopyImg);
   if (source) {
@@ -310,7 +362,7 @@ function drawLeaf(memory, alpha) {
   if (!assetsReady || alpha <= 0.01) return;
   const view = leafView(memory);
   const composite = composites[memory.id];
-  const reveal = view.hover;
+  const reveal = view.opening;
   if (reveal < 0.995) drawLeafLayer(view, composite, alpha * (1 - reveal), true);
   if (reveal > 0.005) drawLeafLayer(view, composite, alpha * reveal, false);
 }
@@ -338,12 +390,13 @@ function drawLeafLayer(view, composite, alpha, filtered) {
 function drawSprigs(alpha) {
   if (!assetsReady || alpha <= 0.01 || !sprigStamps.length) return;
   SPRIGS.forEach((sprig, index) => {
-    const stamp = sprigStamps[index % sprigStamps.length];
+    const stamp = sprigStamps[index];
+    if (!stamp) return;
     const view = leafView(sprig);
     const ctx = drawingContext;
     ctx.save();
     ctx.translate(view.cx, view.cy);
-    ctx.rotate(view.rot + sprig.x * 0.002);
+    ctx.rotate(view.rot + (sprig.turn || 0));
     ctx.globalAlpha = alpha * 0.95;
     ctx.shadowColor = "rgba(4, 16, 8, 0.45)";
     ctx.shadowBlur = 10;
@@ -355,10 +408,14 @@ function drawSprigs(alpha) {
 
 function buildSprigStamps() {
   sprigStamps.length = 0;
-  CONFIG.memories.forEach((memory) => {
+  SPRIGS.forEach((sprig, index) => {
+    const memory = CONFIG.memories[sprig.shape % CONFIG.memories.length];
     const leaf = leafImages[memory.id];
     const size = pixelSize(leaf);
-    if (!leaf || size.w < 2) return;
+    if (!leaf || size.w < 2) {
+      sprigStamps.push(null);
+      return;
+    }
     const canvas = document.createElement("canvas");
     canvas.width = size.w;
     canvas.height = size.h;
@@ -366,17 +423,18 @@ function buildSprigStamps() {
     ctx.drawImage(imageSource(leaf), 0, 0, size.w, size.h);
     const pixels = ctx.getImageData(0, 0, size.w, size.h);
     const data = pixels.data;
+    const tint = SPRIG_TINTS[index % SPRIG_TINTS.length];
     for (let i = 0; i < data.length; i += 4) {
       const alpha = data[i + 3];
       if (alpha < 16) {
         data[i + 3] = 0;
         continue;
       }
-      const shade = alpha / 255;
-      data[i] = 6;
-      data[i + 1] = Math.round(28 + 110 * shade);
-      data[i + 2] = 18;
-      data[i + 3] = Math.min(255, Math.round(alpha * 1.45));
+      const lum = (data[i] * 0.25 + data[i + 1] * 0.6 + data[i + 2] * 0.15) / 255;
+      const shade = 0.42 + lum * 0.9;
+      data[i] = Math.max(0, Math.min(255, Math.round(tint[0] * shade)));
+      data[i + 1] = Math.max(0, Math.min(255, Math.round(tint[1] * shade)));
+      data[i + 2] = Math.max(0, Math.min(255, Math.round(tint[2] * shade)));
     }
     ctx.putImageData(pixels, 0, 0);
     sprigStamps.push(canvas);
@@ -394,7 +452,7 @@ function drawVignette() {
     Math.max(width, height) * 0.72
   );
   gradient.addColorStop(0, "rgba(0, 0, 0, 0)");
-  gradient.addColorStop(1, "rgba(0, 0, 0, 0.28)");
+  gradient.addColorStop(1, "rgba(90, 150, 190, 0.05)");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);
 }
@@ -403,7 +461,7 @@ function drawVeil(amount) {
   const alpha = amount * (prefersReducedMotion() ? 0.58 : 0.5);
   if (alpha <= 0) return;
   drawingContext.save();
-  drawingContext.fillStyle = "rgba(5, 14, 12, " + alpha + ")";
+  drawingContext.fillStyle = "rgba(18, 40, 58, " + alpha + ")";
   drawingContext.fillRect(0, 0, width, height);
   drawingContext.restore();
 }
@@ -429,11 +487,18 @@ function drawFullPhoto(memory, amount) {
 
   const fitted = containPhoto(img);
   const settle = prefersReducedMotion() ? 1 : lerp(0.94, 1, smoothstep(0.36, 1, amount));
+  const drift = prefersReducedMotion() ? 0 : reveal;
+  const time = millis() * 0.001;
+  const phase = phaseFor(memory);
+  const floatX = (Math.sin(time * 0.5 + phase) * 12 + Math.sin(time * 0.23) * 5) * drift;
+  const floatY = (Math.cos(time * 0.37 + phase) * 9 + Math.sin(time * 0.19 + 1) * 4) * drift;
+  const tilt = Math.sin(time * 0.33 + phase) * 0.012 * drift;
   const rect = {
     w: fitted.w * settle,
     h: fitted.h * settle,
-    cx: fitted.cx,
-    cy: fitted.cy,
+    cx: fitted.cx + floatX,
+    cy: fitted.cy + floatY,
+    tilt,
   };
   rect.x = rect.cx - rect.w / 2;
   rect.y = rect.cy - rect.h / 2;
@@ -449,10 +514,12 @@ function drawFullPhoto(memory, amount) {
   const ctx = drawingContext;
   ctx.save();
   ctx.globalAlpha = reveal;
+  ctx.translate(rect.cx, rect.cy);
+  ctx.rotate(rect.tilt);
   ctx.shadowColor = "rgba(0, 0, 0, 0.38)";
   ctx.shadowBlur = 26;
   const source = imageSource(img);
-  if (source) ctx.drawImage(source, rect.x, rect.y, rect.w, rect.h);
+  if (source) ctx.drawImage(source, -rect.w / 2, -rect.h / 2, rect.w, rect.h);
   ctx.restore();
 }
 
@@ -475,19 +542,20 @@ function drawGuides() {
   const board = CONFIG.artboard;
   ctx.save();
   ctx.translate(width / 2, height / 2);
-  ctx.scale(cam.zoom, cam.zoom);
+  const guideZoom = Math.min(cam.zoomX, cam.zoomY);
+  ctx.scale(cam.zoomX, cam.zoomY);
   ctx.translate(-cam.x, -cam.y);
   ctx.strokeStyle = "rgba(255, 48, 168, 0.95)";
   ctx.fillStyle = "rgba(255, 48, 168, 0.95)";
-  ctx.lineWidth = 2 / cam.zoom;
-  ctx.font = 15 / cam.zoom + "px sans-serif";
+  ctx.lineWidth = 2 / guideZoom;
+  ctx.font = 15 / guideZoom + "px sans-serif";
   ctx.strokeRect(0, 0, board.width, board.height);
   CONFIG.memories.forEach((memory) => {
     ctx.strokeRect(memory.x, memory.y, memory.w, memory.h);
     ctx.fillText(
       memory.id + "  x:" + memory.x + " y:" + memory.y + "  " + memory.w + "×" + memory.h,
       memory.x,
-      Math.max(16 / cam.zoom, memory.y - 8 / cam.zoom)
+      Math.max(16 / guideZoom, memory.y - 8 / guideZoom)
     );
   });
   ctx.restore();
@@ -813,7 +881,6 @@ function bindControls() {
   window.addEventListener("pointermove", (event) => {
     const nx = event.clientX / Math.max(1, window.innerWidth);
     const ny = event.clientY / Math.max(1, window.innerHeight);
-    gust = Math.min(1, gust + Math.hypot(nx - pointerX, ny - pointerY) * 7);
     pointerX = nx;
     pointerY = ny;
     pointerKnown = true;
@@ -857,10 +924,6 @@ function updateGaze(now) {
   const keys = heldArrowVector();
   let targetX = keys.x * 0.9;
   let targetY = keys.y * 0.9;
-  if (!prefersReducedMotion() && pointerKnown) {
-    targetX += (pointerX - 0.5) * 1.2;
-    targetY += (pointerY - 0.5) * 1.2;
-  }
   if (prefersReducedMotion()) {
     targetX = 0;
     targetY = 0;
@@ -880,6 +943,7 @@ function clamp(value, min, max) {
 function syncChrome() {
   hintEl.hidden = progress > 0.12;
   topbarEl.classList.toggle("is-quiet", progress > 0.45);
+  document.body.classList.toggle("is-open", progress > 0.45);
   const showBack = animating || progress > 0.02;
   backButton.hidden = !showBack;
 
@@ -896,7 +960,8 @@ function syncChrome() {
 function settleLoop() {
   const restingInMemory = !animating && progress >= 0.999;
   const restingInCanopy = !animating && progress <= 0.001;
-  const shouldLoop = !(restingInMemory || (restingInCanopy && prefersReducedMotion()));
+  const photoFloats = restingInMemory && !prefersReducedMotion();
+  const shouldLoop = photoFloats || !(restingInMemory || (restingInCanopy && prefersReducedMotion()));
   if (shouldLoop && !isLooping()) loop();
   else if (!shouldLoop && isLooping()) noLoop();
 }

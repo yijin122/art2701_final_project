@@ -1,6 +1,6 @@
 # The Tree I Grew Here
 
-A full-screen canopy. Six leaves hold photographs. Moving the pointer, or pressing the arrow keys, stirs the branches as if a breeze is passing through. Choosing a leaf moves the view to that leaf, opens the picture, and fades in that leaf’s guitar track.
+A full-screen canopy. Six leaves hold photographs. The canopy stays in place. Pressing the arrow keys stirs the leaves as if a breeze is passing through. Choosing a leaf moves the view to that leaf, opens the picture in color, and fades in that leaf’s guitar track.
 
 The canopy drawing and the clickable leaves are separate files. Replacing the exports does not require changing the animation.
 
@@ -58,7 +58,7 @@ w = W
 h = H
 ```
 
-Worked example, using the first placeholder leaf. The artboard is 1200 pixels tall. Illustrator shows `X = 100`, `Y = 1100`, `W = 500`, `H = 310`. Then `y = 1200 − 1100 = 100`, so the entry is `x: 100, y: 100, w: 500, h: 310`.
+Worked example, using the current canopy. The artboard is 1080 pixels tall. Illustrator shows `X = 848`, `Y = 995`, `W = 385`, `H = 124`. Then `y = 1080 − 995 = 85`, so the entry is `x: 848, y: 85, w: 385, h: 124`.
 
 Refresh with `?guides=1` and nudge the numbers until the outline sits on your drawing.
 
