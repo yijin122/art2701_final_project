@@ -78,6 +78,7 @@ const photoImages = {};
 const leafImages = {};
 const composites = {};
 const sprigStamps = [];
+const sprigMetrics = [];
 const hotspotButtons = {};
 
 let leavesEl;
@@ -114,6 +115,7 @@ function setup() {
   muteButton = document.getElementById("mute");
   statusEl = document.getElementById("status");
 
+  attachNotes();
   buildHotspots();
   bindControls();
   primeAudio();
@@ -161,7 +163,11 @@ function draw() {
   drawVignette();
   drawVeil(progress);
 
-  if (activeMemory) {
+  if (activeMemory && activeMemory.kind === "note") {
+    const index = SPRIGS.findIndex((item) => item.id === activeMemory.id);
+    drawSprig(activeMemory, index, 1);
+    drawNoteText(activeMemory, progress);
+  } else if (activeMemory) {
     drawLeaf(activeMemory, fragmentAlpha(progress));
     drawFullPhoto(activeMemory, progress);
   }
@@ -226,10 +232,23 @@ function memoryCamera(memory) {
   };
 }
 
+function noteCamera(memory) {
+  const zoomW = (width * 0.84) / memory.w;
+  const zoomH = (height * 0.58) / memory.h;
+  const zoom = Math.min(zoomW, zoomH);
+  return {
+    x: memory.x + memory.w / 2,
+    y: memory.y + memory.h / 2,
+    zoomX: zoom,
+    zoomY: zoom,
+  };
+}
+
 function cameraAt(memory, amount) {
   const home = canopyCamera();
-  if (!memory || prefersReducedMotion() || amount <= 0) return home;
-  const close = memoryCamera(memory);
+  const travel = memory && amount > 0 && (!prefersReducedMotion() || memory.kind === "note");
+  if (!travel) return home;
+  const close = memory.kind === "note" ? noteCamera(memory) : memoryCamera(memory);
   return {
     x: lerp(home.x, close.x, amount),
     y: lerp(home.y, close.y, amount),
@@ -278,10 +297,13 @@ function leafView(memory) {
     + flutter * gust * 0.05 * breeze
     + wind * sway * 0.22;
   const isMemory = CONFIG.memories.some((item) => item.id === memory.id);
-  const hover = isMemory ? hoverReveal(memory) : 0;
+  const note = memory.kind === "note";
+  const hover = (isMemory || note) ? hoverReveal(memory) : 0;
   const opening = activeMemory && activeMemory.id === memory.id ? progress : 0;
   const grown = lerp(HOVER_SCALE, 1.02, opening);
-  const scale = isMemory ? lerp(REST_SCALE, grown, Math.max(hover, opening)) : 1;
+  const scale = isMemory
+    ? lerp(REST_SCALE, grown, Math.max(hover, opening))
+    : lerp(1, 1.12, hover);
   const view = {
     cx: center.x + dx,
     cy: center.y + dy,
@@ -390,30 +412,173 @@ function drawLeafLayer(view, composite, alpha, filtered) {
 function drawSprigs(alpha) {
   if (!assetsReady || alpha <= 0.01 || !sprigStamps.length) return;
   SPRIGS.forEach((sprig, index) => {
-    const stamp = sprigStamps[index];
-    if (!stamp) return;
-    const view = leafView(sprig);
-    const ctx = drawingContext;
-    ctx.save();
-    ctx.translate(view.cx, view.cy);
-    ctx.rotate(view.rot + (sprig.turn || 0));
-    ctx.globalAlpha = alpha * 0.95;
-    ctx.shadowColor = "rgba(4, 16, 8, 0.45)";
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 5;
-    ctx.drawImage(stamp, -view.w / 2, -view.h / 2, view.w, view.h);
-    ctx.restore();
+    if (activeMemory && activeMemory.id === sprig.id) return;
+    drawSprig(sprig, index, alpha * 0.95);
   });
+}
+
+function drawSprig(sprig, index, alpha) {
+  const stamp = sprigStamps[index];
+  if (!stamp || alpha <= 0.01) return;
+  const view = leafView(sprig);
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.translate(view.cx, view.cy);
+  ctx.rotate(view.rot + (sprig.turn || 0));
+  ctx.globalAlpha = alpha;
+  ctx.shadowColor = "rgba(4, 16, 8, 0.45)";
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 5;
+  ctx.drawImage(stamp, -view.w / 2, -view.h / 2, view.w, view.h);
+  ctx.restore();
+}
+
+function noteInk(index) {
+  const tint = SPRIG_TINTS[index] || [80, 140, 90];
+  const lum = tint[0] * 0.25 + tint[1] * 0.6 + tint[2] * 0.15;
+  if (lum > 145) {
+    return { fill: "#1a3024", shadow: "rgba(255, 248, 230, 0.75)" };
+  }
+  return { fill: "#f6f1e4", shadow: "rgba(6, 22, 12, 0.9)" };
+}
+
+function drawNoteText(sprig, amount) {
+  const reveal = photoReveal(amount);
+  if (reveal <= 0.004) return;
+  const title = sprig.title || "";
+  const message = sprig.caption || "";
+  if (!title && !message) return;
+  const view = leafView(sprig);
+  const index = SPRIGS.indexOf(sprig);
+  const ink = noteInk(index);
+  const metrics = sprigMetrics[index] || { ox: 0, oy: 0, angle: 0, axisW: sprig.w * 0.62, thick: sprig.h * 0.46 };
+  const ctx = drawingContext;
+  const scale = ((view.w / sprig.w) + (view.h / sprig.h)) / 2;
+  const textWidth = Math.max(40, metrics.axisW * scale);
+  const regionH = Math.max(28, metrics.thick * scale);
+  let titleSize = Math.max(10, Math.min(regionH * 0.28, textWidth * 0.075));
+  let bodySize = titleSize * 0.74;
+  let titleLines = [];
+  let lines = [];
+  let lineHeight = bodySize * 1.28;
+  let blockH = 0;
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    ctx.font = "500 " + titleSize + "px Iowan Old Style, Palatino, Georgia, serif";
+    titleLines = title ? wrapLines(ctx, title, textWidth) : [];
+    ctx.font = "italic " + bodySize + "px Iowan Old Style, Palatino, Georgia, serif";
+    lines = message ? wrapLines(ctx, message, textWidth) : [];
+    lineHeight = bodySize * 1.28;
+    blockH = titleLines.length * titleSize * 1.15
+      + (titleLines.length && lines.length ? bodySize * 0.4 : 0)
+      + lines.length * lineHeight;
+    if (blockH <= regionH || bodySize <= 9) break;
+    titleSize *= 0.9;
+    bodySize *= 0.9;
+  }
+
+  ctx.save();
+  ctx.translate(view.cx, view.cy);
+  ctx.rotate(view.rot + (sprig.turn || 0));
+  ctx.translate(metrics.ox * view.w, metrics.oy * view.h);
+  ctx.rotate(metrics.angle || 0);
+  ctx.globalAlpha = reveal;
+  ctx.shadowColor = ink.shadow;
+  ctx.shadowBlur = Math.max(3, bodySize * 0.45);
+  ctx.shadowOffsetY = 0;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = ink.fill;
+  let y = -blockH / 2;
+  ctx.font = "500 " + titleSize + "px Iowan Old Style, Palatino, Georgia, serif";
+  titleLines.forEach((line) => {
+    ctx.fillText(line, 0, y);
+    y += titleSize * 1.15;
+  });
+  if (titleLines.length && lines.length) y += bodySize * 0.35;
+  ctx.font = "italic " + bodySize + "px Iowan Old Style, Palatino, Georgia, serif";
+  lines.forEach((line) => {
+    ctx.fillText(line, 0, y);
+    y += lineHeight;
+  });
+  ctx.restore();
+}
+
+function attachNotes() {
+  (CONFIG.notes || []).forEach((note) => {
+    const sprig = SPRIGS.find((item) => item.id === note.sprig);
+    if (!sprig) return;
+    sprig.kind = "note";
+    sprig.title = note.title;
+    sprig.caption = note.caption;
+    sprig.label = note.title;
+  });
+}
+
+function measureSprig(data, w, h, destW, destH) {
+  const points = [];
+  let sx = 0;
+  let sy = 0;
+  const step = Math.max(1, Math.round(Math.min(w, h) / 80));
+  for (let y = 0; y < h; y += step) {
+    const row = y * w * 4;
+    for (let x = 0; x < w; x += step) {
+      if (data[row + x * 4 + 3] <= 40) continue;
+      const px = (x + 0.5) * destW / w;
+      const py = (y + 0.5) * destH / h;
+      points.push(px, py);
+      sx += px;
+      sy += py;
+    }
+  }
+  const count = points.length / 2;
+  if (count < 8) {
+    return { ox: 0, oy: 0, angle: 0, axisW: destW * 0.62, thick: destH * 0.46 };
+  }
+  const cx = sx / count;
+  const cy = sy / count;
+  let cxx = 0;
+  let cyy = 0;
+  let cxy = 0;
+  for (let i = 0; i < points.length; i += 2) {
+    const dx = points[i] - cx;
+    const dy = points[i + 1] - cy;
+    cxx += dx * dx;
+    cyy += dy * dy;
+    cxy += dx * dy;
+  }
+  const angle = 0.5 * Math.atan2(2 * cxy, cxx - cyy);
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const along = [];
+  const across = [];
+  for (let i = 0; i < points.length; i += 2) {
+    const dx = points[i] - cx;
+    const dy = points[i + 1] - cy;
+    along.push(dx * cos + dy * sin);
+    across.push(-dx * sin + dy * cos);
+  }
+  along.sort((a, b) => a - b);
+  across.sort((a, b) => a - b);
+  const at = (values, t) => values[Math.round((values.length - 1) * t)];
+  return {
+    ox: cx / destW - 0.5,
+    oy: cy / destH - 0.5,
+    angle,
+    axisW: Math.max(12, at(along, 0.86) - at(along, 0.14)),
+    thick: Math.max(8, at(across, 0.8) - at(across, 0.2)),
+  };
 }
 
 function buildSprigStamps() {
   sprigStamps.length = 0;
+  sprigMetrics.length = 0;
   SPRIGS.forEach((sprig, index) => {
     const memory = CONFIG.memories[sprig.shape % CONFIG.memories.length];
     const leaf = leafImages[memory.id];
     const size = pixelSize(leaf);
     if (!leaf || size.w < 2) {
       sprigStamps.push(null);
+      sprigMetrics.push(null);
       return;
     }
     const canvas = document.createElement("canvas");
@@ -438,6 +603,7 @@ function buildSprigStamps() {
     }
     ctx.putImageData(pixels, 0, 0);
     sprigStamps.push(canvas);
+    sprigMetrics.push(measureSprig(data, size.w, size.h, sprig.w, sprig.h));
   });
 }
 
@@ -485,7 +651,8 @@ function drawFullPhoto(memory, amount) {
     return;
   }
 
-  const fitted = containPhoto(img);
+  const portrait = size.h > size.w;
+  const card = postcardLayout(portrait);
   const settle = prefersReducedMotion() ? 1 : lerp(0.94, 1, smoothstep(0.36, 1, amount));
   const drift = prefersReducedMotion() ? 0 : reveal;
   const time = millis() * 0.001;
@@ -494,10 +661,10 @@ function drawFullPhoto(memory, amount) {
   const floatY = (Math.cos(time * 0.37 + phase) * 9 + Math.sin(time * 0.19 + 1) * 4) * drift;
   const tilt = Math.sin(time * 0.33 + phase) * 0.012 * drift;
   const rect = {
-    w: fitted.w * settle,
-    h: fitted.h * settle,
-    cx: fitted.cx + floatX,
-    cy: fitted.cy + floatY,
+    w: card.w * settle,
+    h: card.h * settle,
+    cx: card.cx + floatX,
+    cy: card.cy + floatY,
     tilt,
   };
   rect.x = rect.cx - rect.w / 2;
@@ -516,25 +683,162 @@ function drawFullPhoto(memory, amount) {
   ctx.globalAlpha = reveal;
   ctx.translate(rect.cx, rect.cy);
   ctx.rotate(rect.tilt);
-  ctx.shadowColor = "rgba(0, 0, 0, 0.38)";
-  ctx.shadowBlur = 26;
-  const source = imageSource(img);
-  if (source) ctx.drawImage(source, -rect.w / 2, -rect.h / 2, rect.w, rect.h);
+  ctx.shadowColor = "rgba(20, 28, 32, 0.35)";
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 10;
+  drawPostcard(ctx, img, memory, rect.w, rect.h, portrait);
   ctx.restore();
 }
 
-function containPhoto(img) {
-  const size = pixelSize(img);
-  const top = 78;
-  const bottom = activeMemory && activeMemory.caption ? 148 : 100;
-  const maxW = Math.max(48, width - 40);
-  const maxH = Math.max(48, height - top - bottom);
-  const scale = Math.min(maxW / size.w, maxH / size.h);
-  const w = size.w * scale;
-  const h = size.h * scale;
-  const x = (width - w) / 2;
-  const y = top + (maxH - h) / 2;
-  return { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+function postcardLayout(portrait) {
+  const top = 70;
+  const bottom = 86;
+  const availW = Math.max(220, width - 36);
+  const availH = Math.max(280, height - top - bottom);
+  const ratio = portrait ? 0.78 : 1.38;
+  const cap = portrait ? 820 : 500;
+  let cardW = Math.min(cap, availW);
+  let cardH = cardW * ratio;
+  if (cardH > availH) {
+    cardH = availH;
+    cardW = Math.min(availW, cardH / ratio);
+  }
+  const x = (width - cardW) / 2;
+  const y = top + (availH - cardH) / 2;
+  return { x, y, w: cardW, h: cardH, cx: x + cardW / 2, cy: y + cardH / 2 };
+}
+
+function drawPostcard(ctx, img, memory, cardW, cardH, portrait) {
+  const pad = Math.min(cardW, cardH) * 0.055;
+  roundRect(ctx, -cardW / 2, -cardH / 2, cardW, cardH, 8);
+  ctx.fillStyle = "#f4efe4";
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  let photoX;
+  let photoY;
+  let photoW;
+  let photoH;
+  let textCenter;
+  let textTop;
+  let textBottom;
+  let textWidth;
+  if (portrait) {
+    photoX = -cardW / 2 + pad;
+    photoY = -cardH / 2 + pad;
+    photoW = cardW * 0.46 - pad;
+    photoH = cardH - pad * 2;
+    textWidth = cardW - photoW - pad * 3.2;
+    textCenter = photoX + photoW + pad * 0.85 + textWidth / 2;
+    textTop = -cardH / 2 + pad;
+    textBottom = cardH / 2 - pad;
+  } else {
+    photoX = -cardW / 2 + pad;
+    photoY = -cardH / 2 + pad;
+    photoW = cardW - pad * 2;
+    photoH = cardH * 0.44 - pad;
+    textWidth = cardW - pad * 2.4;
+    textCenter = 0;
+    textTop = photoY + photoH + pad * 0.85;
+    textBottom = cardH / 2 - pad;
+  }
+
+  const source = imageSource(img);
+  if (source && photoW > 2 && photoH > 2) {
+    const size = pixelSize(img);
+    const scale = Math.max(photoW / size.w, photoH / size.h);
+    const sw = photoW / scale;
+    const sh = photoH / scale;
+    ctx.save();
+    roundRect(ctx, photoX, photoY, photoW, photoH, 2);
+    ctx.clip();
+    ctx.drawImage(
+      source,
+      (size.w - sw) / 2,
+      (size.h - sh) / 2,
+      sw,
+      sh,
+      photoX,
+      photoY,
+      photoW,
+      photoH
+    );
+    ctx.restore();
+  }
+
+  drawPostcardText(ctx, memory, textCenter, textTop, textBottom, textWidth, portrait);
+}
+
+function drawPostcardText(ctx, memory, centerX, top, bottom, textWidth, portrait) {
+  const title = memory.title || "";
+  const message = memory.caption || "";
+  if (!title && !message) return;
+  const regionH = Math.max(40, bottom - top);
+  let titleSize = Math.max(15, textWidth * (portrait ? 0.085 : 0.048));
+  let bodySize = Math.max(13, textWidth * (portrait ? 0.055 : 0.032));
+  let titleLines = [];
+  let lines = [];
+  let lineHeight = bodySize * 1.35;
+  let blockH = 0;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    ctx.font = "500 " + titleSize + "px Iowan Old Style, Palatino, Georgia, serif";
+    titleLines = title ? wrapLines(ctx, title, textWidth) : [];
+    ctx.font = "italic " + bodySize + "px Iowan Old Style, Palatino, Georgia, serif";
+    lines = message ? wrapLines(ctx, message, textWidth) : [];
+    lineHeight = bodySize * 1.35;
+    blockH = titleLines.length * titleSize * 1.2 + (titleLines.length && lines.length ? bodySize * 0.55 : 0) + lines.length * lineHeight;
+    if (blockH <= regionH || bodySize <= 11) break;
+    titleSize *= 0.92;
+    bodySize *= 0.92;
+  }
+  ctx.textBaseline = "top";
+  let y = top + Math.max(0, (regionH - blockH) / 2);
+  ctx.textAlign = "center";
+  ctx.font = "500 " + titleSize + "px Iowan Old Style, Palatino, Georgia, serif";
+  ctx.fillStyle = "#2c3430";
+  titleLines.forEach((line) => {
+    ctx.fillText(line, centerX, y);
+    y += titleSize * 1.2;
+  });
+  if (titleLines.length && lines.length) y += bodySize * 0.45;
+  ctx.textAlign = "left";
+  ctx.font = "italic " + bodySize + "px Iowan Old Style, Palatino, Georgia, serif";
+  ctx.fillStyle = "#3d4a44";
+  const textLeft = centerX - textWidth / 2;
+  lines.forEach((line) => {
+    ctx.fillText(line, textLeft, y);
+    y += lineHeight;
+  });
+}
+
+function roundRect(ctx, x, y, w, h, radius) {
+  const r = Math.min(radius, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function wrapLines(ctx, text, maxWidth) {
+  const words = String(text).split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  words.forEach((word) => {
+    const trial = line ? line + " " + word : word;
+    if (line && ctx.measureText(trial).width > maxWidth) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = trial;
+    }
+  });
+  if (line) lines.push(line);
+  return lines;
 }
 
 function drawGuides() {
@@ -557,6 +861,13 @@ function drawGuides() {
       memory.x,
       Math.max(16 / guideZoom, memory.y - 8 / guideZoom)
     );
+  });
+  ctx.strokeStyle = "rgba(255, 214, 80, 0.95)";
+  ctx.fillStyle = "rgba(255, 214, 80, 0.95)";
+  SPRIGS.forEach((sprig) => {
+    if (sprig.kind !== "note") return;
+    ctx.strokeRect(sprig.x, sprig.y, sprig.w, sprig.h);
+    ctx.fillText(sprig.title || sprig.id, sprig.x, Math.max(16 / guideZoom, sprig.y - 8 / guideZoom));
   });
   ctx.restore();
 }
@@ -623,7 +934,7 @@ function imageSource(img) {
 }
 
 function loadBitmap(src) {
-  return fetch(src).then((response) => {
+  return fetch(src, { cache: "no-cache" }).then((response) => {
     if (!response.ok) throw new Error(src);
     return response.blob();
   }).then((blob) => createImageBitmap(blob, { imageOrientation: "from-image" }))
@@ -784,8 +1095,10 @@ function finishAnimation() {
   }
 
   if (activeMemory) {
-    const caption = activeMemory.caption ? ". " + activeMemory.caption : "";
-    announce(activeMemory.label + caption);
+    const title = activeMemory.title ? activeMemory.title + ". " : "";
+    const caption = activeMemory.caption || "";
+    const lead = activeMemory.kind === "note" ? "" : (activeMemory.label ? activeMemory.label + ". " : "");
+    announce(lead + title + caption);
     if (lastInputWasKeyboard) backButton.focus({ focusVisible: true });
   }
 }
@@ -796,49 +1109,59 @@ function announce(text) {
 }
 
 function buildHotspots() {
-  CONFIG.memories.forEach((memory) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "leaf-hit";
-    button.dataset.id = memory.id;
-    button.setAttribute("aria-label", memory.label);
-    button.addEventListener("click", (event) => {
-      lastInputWasKeyboard = event.detail === 0;
-      openMemory(memory);
-    });
-    button.addEventListener("mouseenter", () => {
-      hoverId = memory.id;
-      requestFrame();
-    });
-    button.addEventListener("mouseleave", () => {
-      if (hoverId === memory.id) hoverId = null;
-      requestFrame();
-    });
-    button.addEventListener("focus", () => {
-      hoverId = memory.id;
-      requestFrame();
-    });
-    button.addEventListener("blur", () => {
-      if (hoverId === memory.id) hoverId = null;
-      requestFrame();
-    });
-    leavesEl.appendChild(button);
-    hotspotButtons[memory.id] = button;
+  CONFIG.memories.forEach((memory) => addHotspot(memory));
+  SPRIGS.forEach((sprig) => {
+    if (sprig.kind === "note") addHotspot(sprig);
   });
+}
+
+function addHotspot(memory) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "leaf-hit";
+  button.dataset.id = memory.id;
+  button.setAttribute("aria-label", memory.label || memory.title || memory.id);
+  button.addEventListener("click", (event) => {
+    lastInputWasKeyboard = event.detail === 0;
+    openMemory(memory);
+  });
+  button.addEventListener("mouseenter", () => {
+    hoverId = memory.id;
+    requestFrame();
+  });
+  button.addEventListener("mouseleave", () => {
+    if (hoverId === memory.id) hoverId = null;
+    requestFrame();
+  });
+  button.addEventListener("focus", () => {
+    hoverId = memory.id;
+    requestFrame();
+  });
+  button.addEventListener("blur", () => {
+    if (hoverId === memory.id) hoverId = null;
+    requestFrame();
+  });
+  leavesEl.appendChild(button);
+  hotspotButtons[memory.id] = button;
 }
 
 function updateHotspots() {
   const show = assetsReady && !animating && progress <= 0.001 && !activeMemory;
   leavesEl.hidden = !show;
   if (!show) return;
-  CONFIG.memories.forEach((memory) => {
+  const place = (memory) => {
     const button = hotspotButtons[memory.id];
+    if (!button) return;
     const view = leafView(memory);
     button.style.left = (view.cx - view.w / 2) + "px";
     button.style.top = (view.cy - view.h / 2) + "px";
     button.style.width = view.w + "px";
     button.style.height = view.h + "px";
-    button.style.transform = "rotate(" + view.rot + "rad)";
+    button.style.transform = "rotate(" + (view.rot + (memory.turn || 0)) + "rad)";
+  };
+  CONFIG.memories.forEach(place);
+  SPRIGS.forEach((sprig) => {
+    if (sprig.kind === "note") place(sprig);
   });
 }
 
@@ -947,14 +1270,8 @@ function syncChrome() {
   const showBack = animating || progress > 0.02;
   backButton.hidden = !showBack;
 
-  const caption = activeMemory && progress > 0.7 ? activeMemory.caption : "";
-  if (caption) {
-    captionEl.hidden = false;
-    captionEl.textContent = caption;
-  } else {
-    captionEl.hidden = true;
-    captionEl.textContent = "";
-  }
+  captionEl.hidden = true;
+  captionEl.textContent = "";
 }
 
 function settleLoop() {

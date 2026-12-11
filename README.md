@@ -33,7 +33,7 @@ Export PNGs at 1×. Leaf files need a transparent background. Opaque pixels are 
 
 The current files are placeholders. Each photograph is labeled `PLACEHOLDER` and `Memory 1` through `Memory 6`, and the canopy image is labeled `PLACEHOLDER CANOPY`.
 
-Captions are the empty `caption` strings in `js/config.js`. A caption appears under the photograph when that leaf is open. `label` is the accessible name of the leaf.
+Each leaf’s postcard is set in `js/config.js`. `title` is the line above the message, and `caption` is the writing beside or under the photograph. A vertical photograph puts the picture on the left and the words on the right. A horizontal photograph keeps the picture on top. `label` is the accessible name of the leaf.
 
 The sky around the canopy is drawn by the page. Its colors are the `SKY` values at the top of `js/sketch.js`. A canopy export with a transparent background lets that sky show through. An opaque export fills the artboard rectangle instead.
 
